@@ -187,6 +187,23 @@ describe('grounded explanations and copy-only reminders', () => {
     expect(response.body.body).toContain(language === 'hi' ? 'भुगतान' : 'payment');
   });
 
+  it.each(['en', 'hi'])('preserves paise and the due date in a part-paid %s reminder without mutating the ledger', async (language) => {
+    const aiProvider = mockProvider({ tone: 'courteous', request: 'paymentUpdate' });
+    const base = await start({ aiProvider });
+    const updated = await request(base, 'invoices/invoice-paper', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ receivedPaise: 123_456 }),
+    });
+    expect(updated.status).toBe(200);
+    const current = updated.body.revision;
+    const result = await post(base, 'invoices/invoice-paper/reminder-draft', { revision: current, language });
+    expect(result.status).toBe(200); expect(result.body.body).toContain('₹28,765.44');
+    expect(result.body.body).toContain(language === 'en' ? '21 November 2026' : '21 नवंबर 2026');
+    expect(result.body.body).toContain('Blue Banyan Learning');
+    expect(JSON.parse(aiProvider.generate.mock.calls[0][0].parts[0].text)).toEqual({ language, partlyPaid: true });
+    expect(await revision(base)).toBe(current);
+  });
+
   it('works without a key and labels fallback results', async () => {
     const base = await start();
     const current = await revision(base);

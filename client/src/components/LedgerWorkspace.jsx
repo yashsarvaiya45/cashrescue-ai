@@ -3,7 +3,7 @@ import { CalendarDays, MessageSquareText, Pencil, Plus, ReceiptText, RotateCcw, 
 import {
   expenseInputSchema, invoiceInputSchema, outstandingPaise, settingsInputSchema,
 } from '../../../server/src/domain/ledger-input.js';
-import { sendApi } from '../api.js';
+import { useApi } from '../auth/ApiContext.jsx';
 import { amountInput, formatDate, formatPaise, readAmount } from '../format.js';
 import { Badge, Button, Panel, SectionIcon } from './ui.jsx';
 import { InvoiceUpload, ReminderDialog } from './AiTools.jsx';
@@ -77,6 +77,7 @@ function sandboxOperation(kind, record, remove, values) {
 }
 
 function LedgerEditor({ editor, analysis, onClose, onSaved, onStale, sandboxRequest }) {
+  const { sendApi } = useApi();
   const { kind, record, remove, extraction } = editor;
   const { singular, schema, fields } = configs[kind];
   const [values, setValues] = useState(() => initialValues(kind, extraction
@@ -136,6 +137,7 @@ function LedgerEditor({ editor, analysis, onClose, onSaved, onStale, sandboxRequ
       await onSaved(remove ? (kind === 'invoices' ? 'Invoice deleted.' : 'Expense deleted.')
         : settings ? 'Business settings saved.' : (kind === 'invoices' ? 'Invoice saved.' : 'Expense saved.'), sandbox);
     } catch (problem) {
+      if (problem.name === 'AbortError') return;
       if (problem.code === 'STALE_LEDGER') {
         await onStale();
         return;
@@ -336,6 +338,7 @@ export function LedgerWorkspace({ kind, analysis, onSaved, onStale, sandboxReque
 }
 
 export function ResetDemoDialog({ analysis, onClose, onSaved, onStale, resetSandbox }) {
+  const { sendApi } = useApi();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   async function reset(event) {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Clipboard, FileUp, MessageSquareText, ScanLine } from 'lucide-react';
-import { requestApi, sendApi } from '../api.js';
+import { useApi } from '../auth/ApiContext.jsx';
 import { Modal } from './Modal.jsx';
 import { Badge, Button, Panel, SectionIcon } from './ui.jsx';
 
@@ -22,6 +22,7 @@ function Source({ result }) {
 }
 
 export function InvoiceUpload({ onClose, onReview, onManual }) {
+  const { requestApi } = useApi();
   const [file, setFile] = useState(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -48,6 +49,7 @@ export function InvoiceUpload({ onClose, onReview, onManual }) {
       const result = await requestApi('invoices/extract', { method: 'POST', body, signal: controller.signal });
       if (!controller.signal.aborted) onReview(result);
     } catch (problem) {
+      if (problem.name === 'AbortError') return;
       if (!controller.signal.aborted) setError(problem.message);
     } finally {
       if (!controller.signal.aborted) setPending(false);
@@ -86,6 +88,7 @@ export function InvoiceUpload({ onClose, onReview, onManual }) {
 }
 
 export function CrisisAdvisor({ revision, scenario, onStale, sandboxRequest }) {
+  const { requestApi } = useApi();
   const [language, setLanguage] = useState('en');
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
@@ -109,6 +112,7 @@ export function CrisisAdvisor({ revision, scenario, onStale, sandboxRequest }) {
         });
       if (!controller.signal.aborted) setResult(response);
     } catch (problem) {
+      if (problem.name === 'AbortError') return;
       if (!controller.signal.aborted) {
         if (problem.code === 'STALE_LEDGER') onStale();
         else setError(problem.message);
@@ -144,6 +148,7 @@ export function CrisisAdvisor({ revision, scenario, onStale, sandboxRequest }) {
 }
 
 export function ReminderDialog({ invoice, revision, onClose, onStale, sandboxRequest }) {
+  const { sendApi } = useApi();
   const [language, setLanguage] = useState('en');
   const [result, setResult] = useState(null);
   const [text, setText] = useState('');
@@ -164,6 +169,7 @@ export function ReminderDialog({ invoice, revision, onClose, onStale, sandboxReq
       setText(response.subject + '\n\n' + response.body);
       setStatus('Draft ready.');
     } catch (problem) {
+      if (problem.name === 'AbortError') return;
       if (problem.code === 'STALE_LEDGER') { onClose(); onStale(); }
       else setError(problem.message);
     } finally {

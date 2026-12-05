@@ -45,6 +45,7 @@ temp/
 logs/
 .turbo/
 browser-profile/
+/video-demo/
 .DS_Store
 Thumbs.db
 

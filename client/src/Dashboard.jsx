@@ -3,7 +3,7 @@ import {
   Activity, ArrowDownLeft, ArrowUpRight, Building2, CalendarDays, ChartNoAxesCombined, CircleCheck,
   LayoutDashboard, LifeBuoy, ReceiptText, RotateCcw, ScrollText, Settings2, TriangleAlert, Wallet,
 } from 'lucide-react';
-import { calculateSandbox, loadWorkspace, requestApi } from './api.js';
+import { useApi } from './auth/ApiContext.jsx';
 import { formatDate, formatPaise, readAmount } from './format.js';
 import { LedgerWorkspace, ResetDemoDialog } from './components/LedgerWorkspace.jsx';
 import { CrisisAdvisor } from './components/AiTools.jsx';
@@ -42,7 +42,7 @@ function Sidebar({ business, activeSection, mode }) {
       </nav>
       {business && <div className="workspace">
         <span className="workspace-icon"><Building2 size={18} aria-hidden="true" /></span>
-        <div><strong>{business.name}</strong><small>{mode === 'database' ? 'Local database' : 'Synthetic workspace'}</small></div>
+        <div><strong>{business.name}</strong><small>{mode === 'account' ? 'Private workspace' : mode === 'database' ? 'Local database' : 'Synthetic workspace'}</small></div>
       </div>}
     </aside>
   );
@@ -114,7 +114,8 @@ function CrisisAlert({ baseline, expenses, invoices, recommendation, empty, onRe
   );
 }
 
-export function Dashboard() {
+export function Dashboard({ user, onLogout, sessionNotice = '' }) {
+  const { calculateSandbox, loadWorkspace, requestApi } = useApi();
   const [activeSection, setActiveSection] = useState(currentSection);
   const [analysis, setAnalysis] = useState(null);
   const [mode, setMode] = useState(null);
@@ -171,13 +172,14 @@ export function Dashboard() {
       setScenario(recommended);
       setDraft(draftFor(recommended));
     }).catch((error) => {
+      if (error.name === 'AbortError') return;
       if (!controller.signal.aborted) {
-        setLoadError(error.code === 'DATABASE_UNAVAILABLE' || error.code === 'SANDBOX_LOAD_FAILED'
+        setLoadError(user || error.code === 'DATABASE_UNAVAILABLE' || error.code === 'SANDBOX_LOAD_FAILED'
           ? error.message : 'The workspace could not load. Try again.');
       }
     });
     return () => controller.abort();
-  }, [loadVersion]);
+  }, [loadVersion, loadWorkspace]);
 
   useEffect(() => () => simulationRequest.current?.abort(), []);
 
@@ -247,6 +249,7 @@ export function Dashboard() {
         });
       if (!controller.signal.aborted) selectScenario(data.scenario);
     } catch (error) {
+      if (error.name === 'AbortError') return;
       if (!controller.signal.aborted) {
         if (error.code === 'STALE_LEDGER') reloadLedger('The ledger changed. Review the refreshed forecast and choose a new scenario.');
         else setSimulationError(error.message);
@@ -258,7 +261,7 @@ export function Dashboard() {
 
   const invoiceById = new Map(analysis?.invoices.map((invoice) => [invoice.id, invoice]));
   const page = ['invoices', 'expenses', 'settings'].includes(activeSection) ? activeSection : 'dashboard';
-  const modeLabel = { demo: 'Local demo · temporary', database: 'Local database', 'public-demo': 'Public sandbox' };
+  const modeLabel = { demo: 'Local demo · temporary', database: 'Local database', 'public-demo': 'Public sandbox', account: 'Private workspace' };
   const handleStale = () => reloadLedger('The ledger changed. Review the refreshed records before editing again.');
 
   return (
@@ -268,10 +271,14 @@ export function Dashboard() {
       <div className="workspace-main">
         <header className="topbar">
           <div><span>Workspace</span><span className="breadcrumb-divider" aria-hidden="true">/</span><strong>{navigation.find(({ id }) => id === activeSection)?.label ?? 'Overview'}</strong></div>
-          {mode && <Badge tone="emerald"><span className="status-dot" aria-hidden="true" />{modeLabel[mode]}</Badge>}
+          <div className={user ? 'shell-account' : undefined}>
+            {mode && <Badge tone="emerald"><span className="status-dot" aria-hidden="true" />{modeLabel[mode]}</Badge>}
+            {user && <><span className="shell-identity" title={user.email}>{user.email}</span><Button onClick={onLogout}>Sign out</Button></>}
+          </div>
         </header>
         <main id="main-content" className="page-content" tabIndex={-1}>
           <div role="status" className={notice ? 'workspace-notice' : 'sr-only'}>{notice}</div>
+          {sessionNotice && <p className="mode-note" role="status">{sessionNotice}</p>}
           {analysis && mode === 'demo' && <p className="mode-note">Use synthetic data only. Local demo edits are lost when the server restarts.</p>}
           {analysis && mode === 'database' && <p className="mode-note">Local database workspace. Use synthetic data only.</p>}
           {mode === 'public-demo' && <p className="mode-note">Use fictional data only. Edits stay in this tab and clear on refresh. Forecasts are illustrative.</p>}
@@ -288,7 +295,7 @@ export function Dashboard() {
                   <h1 tabIndex={-1}>Cash flow overview</h1>
                   <p>See cash shortages up to 30 days ahead and test which invoices could cover them.</p>
                 </div>
-                {mode !== 'database' && <Button type="button" className="hero-reset" onClick={() => setResetOpen(true)}>
+                {['demo', 'public-demo'].includes(mode) && <Button type="button" className="hero-reset" onClick={() => setResetOpen(true)}>
                   <RotateCcw size={16} aria-hidden="true" />Reset demo
                 </Button>}
               </div>
@@ -325,7 +332,7 @@ export function Dashboard() {
             </>
           ) : <LedgerWorkspace key={page} kind={page} analysis={analysis} onSaved={handleSaved}
             onStale={handleStale} sandboxRequest={sandboxRequest} modeLabel={modeLabel[mode]}
-            onResetDemo={mode !== 'database' ? () => setResetOpen(true) : undefined} />}
+            onResetDemo={['demo', 'public-demo'].includes(mode) ? () => setResetOpen(true) : undefined} />}
           {analysis && resetOpen && <ResetDemoDialog analysis={analysis} onClose={() => setResetOpen(false)}
             onSaved={reloadLedger} onStale={handleStale}
             resetSandbox={sandboxRequest ? () => loadSandbox('Synthetic ledger restored.') : undefined} />}

@@ -12,9 +12,12 @@
     "dev:client": "npm run dev --workspace @cashrescue/client",
     "start": "npm start --workspace @cashrescue/server",
     "test": "npm test --workspace @cashrescue/server",
+    "test:mongo:auth": "npm run test:mongo:auth --workspace @cashrescue/server",
+    "test:mongo:browser": "npm run test:mongo:browser --workspace @cashrescue/server",
     "build": "npm run build --workspace @cashrescue/client"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "concurrently": "^9.2.1",
+    "jsdom": "^26.1.0"
   }
 }

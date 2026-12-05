@@ -4,8 +4,9 @@ import { ZodError } from 'zod';
 import { createAnalysisRouter } from './routes/analysis.js';
 import { createAiRouter } from './routes/ai.js';
 import { createLedgerRouter } from './routes/ledger.js';
+import { createAccountFinancialRouter } from './routes/account.js';
 import { checkPublicRequestOrigin, createSandboxRouter, limitPublicCalculations } from './routes/sandbox.js';
-import { isLoopbackHost } from './config/env.js';
+import { assertRuntimeModeAvailable, isLoopbackHost } from './config/env.js';
 import { LedgerError } from './ledger/errors.js';
 import { createMemoryRepository } from './ledger/repository.js';
 import { createLedgerService } from './ledger/service.js';
@@ -36,11 +37,14 @@ function allowedOrigin(origin) {
 
 export function createApp({
   getDatabaseStatus, mode = 'demo', repository, aiProvider, aiRateLimit, sandboxRateLimit, publicOrigin,
+  accountRuntime,
 } = {}) {
+  assertRuntimeModeAvailable(mode, accountRuntime);
   const app = express();
   app.disable('x-powered-by');
   if (mode === 'database' && !repository) throw new Error('Database mode requires a database repository.');
-  const service = createLedgerService(mode === 'public-demo' ? createMemoryRepository() : repository ?? createMemoryRepository(), mode);
+  const service = mode === 'account' ? null
+    : createLedgerService(mode === 'public-demo' ? createMemoryRepository() : repository ?? createMemoryRepository(), mode);
 
   app.use((_req, res, next) => {
     res.set(securityHeaders);
@@ -72,22 +76,29 @@ export function createApp({
       database,
     });
   });
+  // Non-sensitive capability only; never probe a private ledger to detect mode.
+  app.get('/api/v1/capabilities', (_req, res) => res.json({ accountMode: mode === 'account', publicDemo: mode === 'public-demo' }));
 
   // On managed ingress all clients may appear under one socket address. Keep
   // the process-wide budget and avoid trusting spoofable forwarding headers.
   const publicLimit = mode === 'public-demo'
     ? limitPublicCalculations({ ...(publicOrigin && { perAddress: 160 }), ...sandboxRateLimit })
     : null;
-  if (publicLimit) app.post('/api/v1/analysis/simulate', publicLimit);
-  app.use('/api/v1/analysis', createAnalysisRouter(service));
-  app.use('/api/v1', createAiRouter(service, { mode, provider: aiProvider, rateLimit: aiRateLimit }));
-  if (publicLimit) {
-    app.use('/api/v1/sandbox', createSandboxRouter(publicLimit));
-    app.use(['/api/v1/settings', '/api/v1/invoices', '/api/v1/expenses', '/api/v1/demo/reset'], () => {
-      throw new LedgerError(403, 'READ_ONLY', 'Private ledger routes are unavailable. Use the public sandbox.');
-    });
+  if (mode === 'account') {
+    app.use('/api/v1/auth', accountRuntime.router, (_req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'API route not found.' } }));
+    app.use('/api/v1', createAccountFinancialRouter(accountRuntime, { aiProvider, aiRateLimit }));
   } else {
-    app.use('/api/v1', createLedgerRouter(service));
+    if (publicLimit) app.post('/api/v1/analysis/simulate', publicLimit);
+    app.use('/api/v1/analysis', createAnalysisRouter(service));
+    app.use('/api/v1', createAiRouter(service, { mode, provider: aiProvider, rateLimit: aiRateLimit }));
+    if (publicLimit) {
+      app.use('/api/v1/sandbox', createSandboxRouter(publicLimit));
+      app.use(['/api/v1/settings', '/api/v1/invoices', '/api/v1/expenses', '/api/v1/demo/reset'], () => {
+        throw new LedgerError(403, 'READ_ONLY', 'Private ledger routes are unavailable. Use the public sandbox.');
+      });
+    } else {
+      app.use('/api/v1', createLedgerRouter(service));
+    }
   }
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: 'API route not found.' } });
@@ -107,6 +118,7 @@ export function createApp({
     if (res.headersSent) return next(error);
 
     if (error instanceof LedgerError) {
+      if (error.retryAfter) res.set('Retry-After', String(error.retryAfter));
       return res.status(error.status).json({
         error: { code: error.code, message: error.message, fields: error.fields },
       });

@@ -10,10 +10,11 @@ const simulationRequest = z.strictObject({
 
 export function createAnalysisRouter(service) {
   const router = express.Router();
-  router.get('/', async (_req, res) => res.json(await service.analysis()));
+  const serviceFor = typeof service === 'function' ? service : () => service;
+  router.get('/', async (req, res) => res.json(await serviceFor(req).analysis()));
   router.post('/simulate', express.json({ limit: '8kb' }), async (req, res) => {
     const { actions, revision } = simulationRequest.parse(req.body);
-    res.json(await service.simulate(actions, revision));
+    res.json(await serviceFor(req).simulate(actions, revision));
   });
   return router;
 }

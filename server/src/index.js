@@ -8,6 +8,7 @@ import { createGeminiProvider } from './ai/gemini.js';
 import { clientDist, createApp } from './app.js';
 import { connectDatabase, databaseStatus, disconnectDatabase } from './config/database.js';
 import { readEnv } from './config/env.js';
+import mongoose from 'mongoose';
 import { createMongoRepository } from './ledger/repository.js';
 
 async function start() {
@@ -16,7 +17,9 @@ async function start() {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  const { HOST, PORT, MONGODB_URI, PUBLIC_DEMO, PUBLIC_ORIGIN, GEMINI_API_KEY, GEMINI_MODEL } = readEnv(process.env);
+  const settings = readEnv(process.env);
+  const { HOST, PORT, MONGODB_URI, PUBLIC_DEMO, ACCOUNT_MODE, PUBLIC_ORIGIN, GEMINI_API_KEY, GEMINI_MODEL } = settings;
+  const mode = PUBLIC_DEMO ? 'public-demo' : ACCOUNT_MODE ? 'account' : MONGODB_URI ? 'database' : 'demo';
   const production = process.env.NODE_ENV === 'production';
   if (production) {
     const index = await stat(join(clientDist, 'index.html')).catch(() => null);
@@ -27,18 +30,28 @@ async function start() {
     }
   }
   const uri = PUBLIC_DEMO ? '' : MONGODB_URI;
-  const mode = PUBLIC_DEMO ? 'public-demo' : uri ? 'database' : 'demo';
+  let accountRuntime;
   if (uri) {
     try {
       await connectDatabase(uri);
     } catch {
+      if (ACCOUNT_MODE) throw new Error('Account database unavailable.');
       console.error('Database unavailable. Ledger requests will return HTTP 503. Restart after restoring the connection.');
+    }
+  }
+  if (ACCOUNT_MODE) {
+    const { createAccountRuntime } = await import('./auth/runtime.js');
+    try { accountRuntime = await createAccountRuntime({ connection: mongoose.connection, settings }); }
+    catch {
+      await disconnectDatabase();
+      throw new Error('Account storage readiness failed.');
     }
   }
 
   const app = createApp({
     mode, publicOrigin: PUBLIC_ORIGIN,
-    repository: uri ? createMongoRepository() : undefined,
+    accountRuntime,
+    repository: uri && !ACCOUNT_MODE ? createMongoRepository() : undefined,
     getDatabaseStatus: () => databaseStatus(uri),
     aiProvider: PUBLIC_DEMO ? null : createGeminiProvider({ apiKey: GEMINI_API_KEY, model: GEMINI_MODEL }),
   });
@@ -64,7 +77,9 @@ async function start() {
 try {
   await start();
 } catch (error) {
-  if (error instanceof ZodError) {
+  if (error.code === 'ACCOUNT_MODE_NOT_READY') {
+    console.error('Account mode requires a prepared local authentication runtime.');
+  } else if (error instanceof ZodError) {
     console.error('Invalid server configuration fields: %s.', error.issues.map(({ path }) => path.join('.')).join(', '));
   } else {
     console.error('Server startup failed.');

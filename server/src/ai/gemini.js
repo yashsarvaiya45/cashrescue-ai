@@ -16,9 +16,11 @@ export function createGeminiProvider({ apiKey, model = DEFAULT_GEMINI_MODEL }) {
 
   return {
     model,
-    async generate({ instruction, parts, jsonSchema }) {
-      const signal = AbortSignal.timeout(35_000);
+    async generate({ instruction, parts, jsonSchema, signal: requestSignal }) {
+      const deadline = AbortSignal.timeout(35_000);
+      const signal = requestSignal ? AbortSignal.any([deadline, requestSignal]) : deadline;
       try {
+        signal.throwIfAborted();
         const response = await client.models.generateContent({
           model, contents: [{ role: 'user', parts }],
           config: {
@@ -33,7 +35,9 @@ export function createGeminiProvider({ apiKey, model = DEFAULT_GEMINI_MODEL }) {
         if (status === 429) throw new LedgerError(503, 'AI_QUOTA', 'Gemini quota is temporarily unavailable.');
         if (status === 401 || status === 403) throw new LedgerError(503, 'AI_ACCESS', 'Gemini denied access for this project.');
         if (status === 404) throw new LedgerError(503, 'AI_MODEL', 'The configured Gemini model is unavailable.');
-        if (signal.aborted || status === 504 || error.name === 'TimeoutError') {
+        // The SDK also owns a deadline controller, which can abort before our
+        // outer signal. Keep the existing safe timeout/abort error mapping.
+        if (signal.aborted || status === 504 || error.name === 'TimeoutError' || error.name === 'AbortError') {
           throw new LedgerError(504, 'AI_TIMEOUT', 'Gemini took too long to respond.');
         }
         if (status === 503) throw new LedgerError(503, 'AI_BUSY', 'Gemini is temporarily unavailable. Try again shortly.');

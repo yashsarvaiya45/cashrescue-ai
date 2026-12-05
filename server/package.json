@@ -6,13 +6,21 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:mongo": "node test/run-mongo-tests.js",
+    "test:mongo:auth": "node test/run-mongo-auth-tests.js",
+    "test:mongo:browser": "node test/run-mongo-browser-e2e.js"
   },
   "dependencies": {
     "@google/genai": "^3.3.0",
+    "argon2": "^0.45.2",
+    "connect-mongo": "^6.0.0",
+    "csrf-sync": "^4.2.1",
     "express": "^5.1.0",
+    "express-session": "^1.19.0",
     "mongoose": "^9.0.0",
     "multer": "^2.5.0",
+    "rate-limiter-flexible": "^11.6.1",
     "zod": "^4.1.0"
   },
   "devDependencies": {

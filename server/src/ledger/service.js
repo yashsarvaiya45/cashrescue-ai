@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { invoiceForDisplay, invoiceForForecast, invoiceInputSchema, expenseInputSchema, normalizeInvoiceNumber } from '../domain/ledger-input.js';
+import { invoiceForDisplay, invoiceForForecast, invoiceInputSchema, expenseInputSchema, normalizeInvoiceNumber, revisionSchema } from '../domain/ledger-input.js';
 import { addPaise } from '../domain/money.js';
 import { createRescueSolver } from '../domain/rescue.js';
 import { LedgerError, staleLedger } from './errors.js';
@@ -41,6 +41,7 @@ export function createLedgerService(repository, mode) {
 
   async function change(expectedRevision, apply) {
     if (mode === 'public-demo') throw new LedgerError(403, 'READ_ONLY', 'The public demo is read-only.');
+    if (repository.requiresRevision) revisionSchema.parse(expectedRevision);
     const current = await repository.read();
     if (expectedRevision && current.revision !== expectedRevision) throw staleLedger();
     const next = { ...apply(current), revision: randomUUID() };
@@ -92,6 +93,7 @@ export function createLedgerService(repository, mode) {
       };
     },
     async simulate(actions, revision) {
+      if (repository.requiresRevision) revisionSchema.parse(revision);
       const ledger = await repository.read();
       if (revision && revision !== ledger.revision) throw staleLedger();
       try {
