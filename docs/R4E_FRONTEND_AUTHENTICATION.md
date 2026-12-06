@@ -104,7 +104,8 @@ through the same scoped transport; existing revision headers/bodies are retained
 | Status | Browser behavior |
 | --- | --- |
 | 401 on private data | Revoke the client scope, abort requests, remove the entire private tree and navigate to login. Login failures keep generic credential feedback. |
-| 403 CSRF_INVALID / WORKSPACE_CHANGED | Discard the old scope, verify identity/CSRF again and load a fresh tree. Never replay the original operation. |
+| 403 CSRF_INVALID | Discard the old scope, verify identity/CSRF again and load a fresh tree. Never replay the original operation. |
+| 403 WORKSPACE_CHANGED | Discard the old scope and require sign-in. Never switch the cached workspace to another account automatically. |
 | Other 403 | Display forbidden guidance without treating it as a new login or bypassing origin checks. |
 | 409 STALE_LEDGER | Existing editor/simulator handling reloads the ledger and asks for review; no automatic mutation retry. |
 | 429 | Helpful rate-limit feedback, including bounded Retry-After where supplied. No automatic replay. |
@@ -128,13 +129,25 @@ credentials, financial content or tokens. Other tabs hide immediately when
 logout starts. Focus, visibility and bfcache restore perform session recovery.
 If BroadcastChannel is unsupported/blocked, focus and request checks remain.
 
-During ordinary focus/visibility recovery, the workspace is hidden/inert and its
-requests are cancelled. An unchanged verified identity AND CSRF token may resume
-the existing, settled draft tree, which avoids destroying a file selection on
-return from the file picker. Changed identity/token, expiry, verification outage,
-or interrupted private request discards the tree. Interrupted operations are
-not replayed; a fresh server snapshot is required. Native dialogs are explicitly
-closed while paused because top-layer elements need their own visibility guard.
+Initial bootstrap (including a page refresh) still gates all private rendering
+and requests behind identity AND CSRF verification. Ordinary focus/visibility
+recovery instead keeps the last verified workspace visible but inert, with a
+small session-verification status. Its private transport is paused and pending
+requests are cancelled. Concurrent focus, visibility and bfcache events cannot
+start overlapping checks because only authenticated/suspended scopes can enter
+the rechecking phase.
+
+An unchanged verified identity AND CSRF token resume the same settled workspace
+tree and API instance, preserving financial state, unsaved drafts and file
+selections. Native dialogs remain open with their own inert content guard:
+modal top-layer elements escape ancestor inertness. Revoking the workspace
+unmounts and closes them. Changed identity/token and cross-tab account changes
+discard private state and require sign-in; expiry/rejection does the same.
+Verification outages discard private state and show the retry screen. A slow
+check never unlocks the cached workspace optimistically. If a private request
+was interrupted, the existing full bootstrap still obtains a fresh server
+snapshot; this exceptional path discards drafts because a cancelled mutation
+may already have reached the server. Financial mutations are never replayed.
 
 ## E. Verified results
 
@@ -262,7 +275,7 @@ browser session se bind karta hai.
 Har account workspace ka apna cancellable API scope hai. Logout/account change
 par purana scope revoke aur React tree unmount hota hai, isliye purane user ka
 late response naye dashboard mein nahi aa sakta. Same-session focus check mein
-draft temporarily hidden rehta hai; identity change par poora draft clear hota
+draft visible lekin temporarily locked rehta hai; identity change par poora draft clear hota
 hai. Optional identity header sirf mismatch reject karta hai, owner choose nahi.
 
 Abort ka matlab server transaction rollback nahi hota. Isliye uncertain payment

@@ -8,22 +8,26 @@ export function Modal({ title, children, onClose, pending }) {
   const paused = useContext(WorkspacePausedContext);
   useLayoutEffect(() => {
     const dialog = ref.current;
-    // Native dialogs live in the top layer; hiding an ancestor alone is not
-    // enough. Close before paint, retaining the draft for a verified restore.
-    if (!paused) dialog.showModal();
+    // Keep the native dialog and its draft mounted through background checks.
+    // Revoking the workspace unmounts it and closes this top-layer element.
+    dialog.showModal();
     return () => dialog.close();
-  }, [paused]);
+  }, []);
 
   return (
     <dialog ref={ref} className="ledger-dialog" aria-labelledby="ledger-dialog-title"
-      onCancel={(event) => { event.preventDefault(); if (!pending) onClose(); }}>
-      <header>
-        <h2 id="ledger-dialog-title">{title}</h2>
-        <Button type="button" variant="quiet" aria-label="Close dialog" onClick={onClose} disabled={pending}>
-          <X size={18} aria-hidden="true" />
-        </Button>
-      </header>
-      {children}
+      onCancel={(event) => { event.preventDefault(); if (!pending && !paused) onClose(); }}>
+      {paused && <p className="workspace-session-status" role="status">Verifying session… Editing will resume shortly.</p>}
+      {/* Modal dialogs escape ancestor inertness, so lock their content too. */}
+      <div inert={paused} aria-busy={paused}>
+        <header>
+          <h2 id="ledger-dialog-title">{title}</h2>
+          <Button type="button" variant="quiet" aria-label="Close dialog" onClick={onClose} disabled={pending || paused}>
+            <X size={18} aria-hidden="true" />
+          </Button>
+        </header>
+        {children}
+      </div>
     </dialog>
   );
 }

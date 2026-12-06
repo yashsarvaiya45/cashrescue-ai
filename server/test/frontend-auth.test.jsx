@@ -114,15 +114,21 @@ describe('authentication pages', () => {
     expect(host.querySelector('a[href="#register"]')).toBeNull();
     await navigate('overview'); expect(host.querySelector('h1').textContent).toBe('Protected workspace');
   });
-  it('closes native top-layer dialogs while a workspace is hidden and preserves the draft on restore', async () => {
+  it('keeps native dialogs and drafts visible but locks their controls during background verification', async () => {
     const show = vi.fn(function () { this.setAttribute('open', ''); });
     const close = vi.fn(function () { this.removeAttribute('open'); });
     Object.defineProperties(HTMLDialogElement.prototype, { showModal: { configurable: true, value: show }, close: { configurable: true, value: close } });
-    const view = (paused) => <WorkspacePausedContext.Provider value={paused}><Modal title="Fictional invoice" onClose={() => {}}><input defaultValue="Fictional draft" /></Modal></WorkspacePausedContext.Provider>;
+    const onClose = vi.fn();
+    const view = (paused) => <WorkspacePausedContext.Provider value={paused}><Modal title="Fictional invoice" onClose={onClose}><input defaultValue="Fictional draft" /></Modal></WorkspacePausedContext.Provider>;
     await render(view(false)); const input = document.querySelector('input'); expect(document.querySelector('dialog').open).toBe(true);
-    await render(view(true)); expect(document.querySelector('dialog').open).toBe(false);
+    await render(view(true)); expect(document.querySelector('dialog').open).toBe(true);
+    expect(input.closest('[inert]')).toBeTruthy();
+    expect(document.querySelector('dialog [role="status"]').textContent).toContain('Verifying session');
+    await act(() => document.querySelector('dialog').dispatchEvent(new Event('cancel', { cancelable: true })));
+    expect(onClose).not.toHaveBeenCalled();
     await render(view(false)); expect(document.querySelector('dialog').open).toBe(true); expect(document.querySelector('input')).toBe(input); expect(input.value).toBe('Fictional draft');
-    await act(() => root.unmount()); root = createRoot(host); expect(close).toHaveBeenCalledTimes(3);
+    expect(input.closest('[inert]')).toBeNull(); expect(show).toHaveBeenCalledTimes(1);
+    await act(() => root.unmount()); root = createRoot(host); expect(close).toHaveBeenCalledTimes(1);
     delete HTMLDialogElement.prototype.showModal; delete HTMLDialogElement.prototype.close;
   });
   it('labels fields, allows password managers, and toggles password visibility accessibly', async () => {
@@ -160,6 +166,19 @@ describe('authentication pages', () => {
 });
 
 describe('protected application composition', () => {
+  it('keeps a fresh page/refresh gated until identity AND CSRF bootstrap finish', async () => {
+    const fixture = runtime({ authenticated: true });
+    let release;
+    const fetch = fixture.fetcher.getMockImplementation();
+    fixture.fetcher.mockImplementation((url, options) => url.endsWith('/auth/csrf')
+      ? new Promise((resolve) => { release = resolve; }) : fetch(url, options));
+    await render(<Application sessionController={fixture.controller} Workspace={Workspace} />);
+    expect(document.querySelector('h1').textContent).toBe('Checking your session');
+    expect(document.querySelector('output')).toBeNull();
+    expect(fixture.fetcher.mock.calls.some(([url]) => url.endsWith('/analysis'))).toBe(false);
+    await act(async () => release(Response.json({ csrfToken })));
+    expect(document.querySelector('output').textContent).toBe(a.email);
+  });
   it('does not mount or request a private workspace before /me finishes, including StrictMode', async () => {
     const fixture = runtime({ authenticated: true, pauseIdentity: true });
     // StrictMode's initial aborted probe may consume the pause; a second /me
@@ -199,12 +218,14 @@ describe('protected application composition', () => {
   it('rechecks identity on browser focus and clears a changed account workspace', async () => {
     const fixture = runtime({ authenticated: true }); await render(<Application sessionController={fixture.controller} Workspace={Workspace} />);
     fixture.switchUser(); await act(async () => window.dispatchEvent(new Event('focus')));
-    expect(document.querySelector('output').textContent).toBe(b.email); expect(document.body.textContent).not.toContain(a.email);
+    expect(document.querySelector('output')).toBeNull(); expect(document.body.textContent).not.toContain(a.email);
+    expect(document.querySelector('h1').textContent).toBe('Welcome back');
+    expect(window.location.hash).toBe('#login');
   });
-  it('hides a background workspace and verifies the session before restoring it', async () => {
+  it('locks the cached workspace and clears it when visibility verification reports expiry', async () => {
     const fixture = runtime({ authenticated: true }); await render(<Application sessionController={fixture.controller} Workspace={Workspace} />);
     await act(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); });
-    expect(document.querySelector('output').closest('[hidden]')).toBeTruthy(); fixture.expire();
+    expect(document.querySelector('output').closest('[inert]')).toBeTruthy(); fixture.expire();
     await act(async () => { Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' }); document.dispatchEvent(new Event('visibilitychange')); });
     expect(document.querySelector('h1').textContent).toBe('Welcome back');
   });
@@ -215,6 +236,77 @@ describe('protected application composition', () => {
     await act(async () => window.dispatchEvent(new Event('focus')));
     expect(document.querySelector('input')).toBe(input); expect(input.value).toBe('Fictional invoice draft');
     expect(input.closest('[hidden]')).toBeNull();
+  });
+  it('retains the visible workspace, financial state and unsaved form throughout a slow tab return', async () => {
+    const fixture = runtime({ authenticated: true }); await render(<Application sessionController={fixture.controller} Workspace={Workspace} />);
+    const input = document.querySelector('input'), output = document.querySelector('output');
+    await act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Unsaved fictional invoice'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    const previous = fixture.controller.getSnapshot();
+    let release;
+    fixture.fetcher.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    const count = fixture.fetcher.mock.calls.length;
+    await act(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }); document.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' }); document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus')); window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    expect(document.querySelector('h1').textContent).toBe('Protected workspace');
+    expect(document.querySelector('input')).toBe(input); expect(input.value).toBe('Unsaved fictional invoice');
+    expect(input.closest('[hidden]')).toBeNull(); expect(input.closest('[inert]')).toBeTruthy();
+    expect(document.querySelector('output')).toBe(output); expect(output.textContent).toBe(a.email);
+    expect(fixture.fetcher.mock.calls.length - count).toBe(1);
+    expect(document.querySelector('[role="status"]').textContent).toContain('Verifying session');
+    await expect(previous.api.requestApi('analysis')).rejects.toMatchObject({ name: 'AbortError' });
+    await act(async () => release(Response.json({ user: a })));
+    expect(fixture.controller.getSnapshot()).toMatchObject({ phase: 'authenticated', epoch: previous.epoch, api: previous.api });
+    expect(document.querySelector('input')).toBe(input); expect(input.closest('[inert]')).toBeNull();
+    expect(document.querySelector('[role="status"]')).toBeNull();
+    expect(fixture.fetcher.mock.calls.filter(([url]) => url.endsWith('/analysis'))).toHaveLength(1);
+  });
+  it.each([401, 403])('clears the workspace on a %s background session rejection', async (status) => {
+    const fixture = runtime({ authenticated: true }); await render(<Application sessionController={fixture.controller} Workspace={Workspace} />);
+    fixture.fetcher.mockResolvedValueOnce(Response.json({ error: { code: 'AUTH_REQUIRED' } }, { status }));
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(document.querySelector('output')).toBeNull();
+    expect(document.querySelector('h1').textContent).toBe('Welcome back');
+  });
+  it('clears drafts when the session token rotates even if the user ID is unchanged', async () => {
+    const fixture = runtime({ authenticated: true }); await render(<Application sessionController={fixture.controller} Workspace={Workspace} />);
+    const previous = fixture.controller.getSnapshot();
+    fixture.fetcher.mockResolvedValueOnce(Response.json({ user: a })).mockResolvedValueOnce(Response.json({ csrfToken: 'b'.repeat(64) }));
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(document.querySelector('output')).toBeNull(); expect(document.querySelector('h1').textContent).toBe('Welcome back');
+    await expect(previous.api.requestApi('analysis')).rejects.toMatchObject({ name: 'AbortError' });
+  });
+  it('immediately discards the previous workspace on a cross-tab account-change event', async () => {
+    let channel;
+    vi.stubGlobal('BroadcastChannel', class { constructor() { channel = this; } close() {} postMessage() {} });
+    const fixture = runtime({ authenticated: true }); await render(<Application sessionController={fixture.controller} Workspace={Workspace} />);
+    const count = fixture.fetcher.mock.calls.length;
+    await act(() => channel.onmessage({ data: { type: 'session-changed' } }));
+    expect(document.querySelector('output')).toBeNull(); expect(document.querySelector('h1').textContent).toBe('Welcome back');
+    expect(fixture.fetcher).toHaveBeenCalledTimes(count);
+  });
+  it('fails closed for a network failure during background verification', async () => {
+    const fixture = runtime({ authenticated: true }); await render(<Application sessionController={fixture.controller} Workspace={Workspace} />);
+    fixture.fetcher.mockRejectedValueOnce(new TypeError('Synthetic offline connection'));
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(document.querySelector('output')).toBeNull(); expect(fixture.controller.getSnapshot()).toMatchObject({ phase: 'error', user: null, api: null });
+  });
+  it('does not restore a workspace from a focus check that finishes after cross-tab logout', async () => {
+    let channel;
+    vi.stubGlobal('BroadcastChannel', class { constructor() { channel = this; } close() {} postMessage() {} });
+    const fixture = runtime({ authenticated: true }); await render(<Application sessionController={fixture.controller} Workspace={Workspace} />);
+    let release;
+    fixture.fetcher.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    await act(() => window.dispatchEvent(new Event('focus')));
+    const signal = fixture.fetcher.mock.calls.at(-1)[1].signal;
+    await act(() => channel.onmessage({ data: { type: 'session-ending' } }));
+    expect(signal.aborted).toBe(true); expect(document.querySelector('output')).toBeNull();
+    await act(() => channel.onmessage({ data: { type: 'session-ended' } }));
+    await act(async () => release(Response.json({ user: a })));
+    expect(fixture.controller.getSnapshot()).toMatchObject({ phase: 'anonymous', user: null, api: null });
+    expect(document.querySelector('h1').textContent).toBe('Welcome back');
   });
   it('fails closed and discards private state when focus verification hits a storage outage', async () => {
     const fixture = runtime({ authenticated: true }); await render(<Application sessionController={fixture.controller} Workspace={Workspace} />);

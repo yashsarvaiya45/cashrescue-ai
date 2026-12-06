@@ -102,18 +102,26 @@ describe('session-scoped frontend transport', () => {
     expect(controller.getSnapshot()).toMatchObject({ phase: 'anonymous', api: null, user: null });
     expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/invoices'))).toHaveLength(1);
   });
-  it.each(['CSRF_INVALID', 'WORKSPACE_CHANGED'])('revalidates %s without replaying a financial mutation', async (code) => {
+  it('revalidates CSRF_INVALID without replaying a financial mutation', async () => {
+    const code = 'CSRF_INVALID';
     const { controller, fetcher } = fixture(); await controller.bootstrap(); fetcher.mockResolvedValueOnce(problem(403, code));
     await expect(controller.getSnapshot().api.sendApi('expenses', 'POST', 'rev', {})).rejects.toMatchObject({ name: 'AbortError' });
     await vi.waitFor(() => expect(controller.getSnapshot().phase).toBe('authenticated'));
     expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/expenses'))).toHaveLength(1);
   });
-  it('rejects data for a different verified principal and rebuilds the workspace scope', async () => {
+  it('rejects data for a different verified principal and requires sign-in', async () => {
     const fixtureA = fixture(); const { controller, fetcher } = fixtureA; await controller.bootstrap();
     const oldApi = controller.getSnapshot().api; fixtureA.switchUser();
     await expect(oldApi.requestApi('analysis')).rejects.toMatchObject({ name: 'AbortError' });
-    await vi.waitFor(() => expect(controller.getSnapshot().user?.id).toBe(b.id));
+    expect(controller.getSnapshot()).toMatchObject({ phase: 'anonymous', user: null, api: null });
     expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/analysis'))).toHaveLength(1);
+  });
+  it('clears a changed-workspace rejection without replaying the mutation or loading the next account', async () => {
+    const { controller, fetcher } = fixture(); await controller.bootstrap();
+    fetcher.mockResolvedValueOnce(problem(403, 'WORKSPACE_CHANGED'));
+    await expect(controller.getSnapshot().api.sendApi('expenses', 'POST', 'rev', {})).rejects.toMatchObject({ name: 'AbortError' });
+    expect(controller.getSnapshot()).toMatchObject({ phase: 'anonymous', user: null, api: null });
+    expect(fetcher).toHaveBeenCalledTimes(4);
   });
   it('fails closed without a principal response header and does not loop', async () => {
     const { controller, fetcher } = fixture(); await controller.bootstrap(); fetcher.mockResolvedValueOnce(Response.json({ private: true }));

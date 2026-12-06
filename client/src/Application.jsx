@@ -35,10 +35,10 @@ export function Application({ sessionController, Workspace = Dashboard }) {
   }
   if (state.phase === 'legacy') return <ApiContext.Provider value={state.api}><Workspace /></ApiContext.Provider>;
   if (['authenticated', 'rechecking', 'suspended'].includes(state.phase)) return <>
-    <div hidden={state.phase !== 'authenticated'} inert={state.phase !== 'authenticated'}><WorkspacePausedContext.Provider value={state.phase !== 'authenticated'}><ApiContext.Provider value={state.api}>
+    <div inert={state.phase !== 'authenticated'} aria-busy={state.phase !== 'authenticated'}><WorkspacePausedContext.Provider value={state.phase !== 'authenticated'}><ApiContext.Provider value={state.api}>
     <Workspace key={state.epoch} user={state.user} onLogout={controller.logout} sessionNotice={state.notice} />
     </ApiContext.Provider></WorkspacePausedContext.Provider></div>
-    {state.phase !== 'authenticated' && <SessionScreen phase={state.phase} />}
+    {state.phase !== 'authenticated' && <p className="workspace-session-status workspace-session-status-floating" role="status">Verifying session… Editing will resume shortly.</p>}
   </>;
   if (state.phase === 'anonymous') return <AuthPage key={state.epoch + ':' + (route === 'register' ? 'register' : 'login')} registration={route === 'register'} controller={controller}
     notice={registrationNotice || state.notice} onRegistered={() => {

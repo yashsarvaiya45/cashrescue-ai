@@ -60,10 +60,16 @@ export function createSessionController({ fetcher = (...args) => fetch(...args) 
     pause(); publish({ phase: 'rechecking' });
     try {
       const user = (await authRequest('auth/me', {}, version)).user;
+      if (!validUser(user) || user.id !== captured.user.id) {
+        anonymous('Your session changed. Sign in again to continue.'); return;
+      }
       const freshToken = await token(version, false); check(version);
-      // A different token also creates a fresh tree, even for the same
-      // email. Only an unchanged, verified session may retain local drafts.
-      if (!validUser(user) || user.id !== captured.user.id || freshToken !== captured.token || captured.interruptedRequest) {
+      // A rotated token may mean a different session, even for the same user.
+      // Only the unchanged, verified session may resume existing drafts.
+      if (freshToken !== captured.token) {
+        anonymous('Your session changed. Sign in again to continue.'); return;
+      }
+      if (captured.interruptedRequest) {
         await bootstrap('Your session was refreshed. Review your workspace before continuing.'); return;
       }
       if (globalThis.document?.visibilityState === 'hidden') { publish({ phase: 'suspended' }); return; }
@@ -71,7 +77,7 @@ export function createSessionController({ fetcher = (...args) => fetch(...args) 
       publish({ phase: 'authenticated', error: '' });
     } catch (error) {
       if (error.name === 'AbortError' || epoch !== version || disposed) return;
-      if (error.status === 401) { anonymous('Your session expired. Sign in again to continue.'); broadcast('session-ended'); return; }
+      if ([401, 403].includes(error.status)) { anonymous('Your session expired or could not be verified. Sign in again to continue.'); broadcast('session-ended'); return; }
       reset('error'); publish({ error: authErrorMessage(error) });
     }
   }
@@ -106,14 +112,17 @@ export function createSessionController({ fetcher = (...args) => fetch(...args) 
           reset('error'); publish({ error: 'The workspace identity could not be verified. Please retry.' }); throw cancelled();
         }
         if (response.ok && response.headers.get('X-Workspace-User') !== captured.user.id) {
-          void bootstrap('Your session changed. The workspace has been refreshed.'); throw cancelled();
+          anonymous('Your session changed. Sign in again to continue.'); throw cancelled();
         }
         let data;
         try { data = await readApiResponse(response); }
         catch (error) {
           assertCurrent(); controller.signal.throwIfAborted();
           if (error.status === 401) { anonymous('Your session expired. Sign in again to continue.'); broadcast('session-ended'); throw cancelled(); }
-          if (error.code === 'CSRF_INVALID' || error.code === 'WORKSPACE_CHANGED') {
+          if (error.code === 'WORKSPACE_CHANGED') {
+            anonymous('Your session changed. Sign in again to continue.'); throw cancelled();
+          }
+          if (error.code === 'CSRF_INVALID') {
             void bootstrap('Your session was refreshed. Review your workspace before submitting again.');
             throw cancelled();
           }
@@ -195,7 +204,7 @@ export function createSessionController({ fetcher = (...args) => fetch(...args) 
       try { channel = new BroadcastChannel('cashrescue-session'); } catch { channel = null; }
       if (channel) channel.onmessage = (event) => {
         if (accountMode !== true) return;
-        if (event.data?.type === 'session-changed') void bootstrap('Your session changed in another tab.');
+        if (event.data?.type === 'session-changed') anonymous('Your session changed in another tab. Sign in again to continue.');
         if (event.data?.type === 'session-ending') reset('remote-signout');
         if (event.data?.type === 'session-ended') anonymous('Your session ended in another tab. Sign in again to continue.');
       };

@@ -37,6 +37,9 @@
 }
 
 @layer components {
+  .workspace-session-status { position: fixed; top: 16px; right: 16px; z-index: 100; max-width: calc(100% - 32px); padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); color: var(--muted); box-shadow: var(--shadow); font-size: 13px; line-height: 1.6; pointer-events: none; }
+  .ledger-dialog .workspace-session-status { position: absolute; top: auto; right: 18px; bottom: 18px; left: 18px; max-width: none; box-shadow: none; }
+  body:has(.ledger-dialog[open]) .workspace-session-status-floating { display: none; }
   .auth-layout { min-height: 100dvh; display: grid; grid-template-columns: minmax(340px, .9fr) minmax(0, 1.1fr); }
   .auth-aside { background: var(--navy); color: #e8eef8; padding: 40px clamp(28px, 4vw, 76px); display: flex; flex-direction: column; }
   .auth-aside .brand { margin: 0; }
